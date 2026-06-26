@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+option go_package = "github.com/winnerx0/mink/proto";
+
+service EventService {
+ 
+ rpc SendEvent(SendEventRequest) returns (SendEventResponse){}   
+}
+
+message SendEventRequest {
+    string id = 1;
+    string type = 2;
+    string payload = 3;
+}
+
+message SendEventResponse {
+    string status = 1;
+    string message = 2;
+}
