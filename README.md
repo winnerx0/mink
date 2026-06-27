@@ -1,6 +1,6 @@
 # mink
 
-Event streaming pipeline built with gRPC, Kafka (KRaft), and Prometheus.
+Event streaming pipeline built with gRPC, Kafka (KRaft), Postgres, and Prometheus.
 
 ## Architecture
 
@@ -8,60 +8,78 @@ Event streaming pipeline built with gRPC, Kafka (KRaft), and Prometheus.
 gRPC Client
     │
     ▼
-gRPC Server ──► Kafka (user-events topic)
+gRPC Server ──► Kafka (user-events)
                     │
-                    ├──► consumer-audit      (logs every event)
-                    ├──► consumer-analytics  (deduplication + Prometheus metrics)
-                    └──► consumer-dlq        (dead-letter queue, WIP)
+                    ├──► consumer-audit       (logs every event)
+                    ├──► consumer-projection  (dedup + persist to Postgres + Prometheus metrics)
+                    │         │
+                    │         └── on failure ──► Kafka (dead-letter)
+                    └──► consumer-dlq         (logs dead-letter events)
 ```
 
-Events are sent via gRPC, serialized to JSON, and published to Kafka. Multiple consumers process the same topic under different consumer groups.
+Events are sent via gRPC, serialized to JSON, and published to Kafka. Each consumer runs under its own consumer group so all consumers receive every message independently.
 
 ## Services
 
 | Service | Description | Port |
 |---|---|---|
-| `grpc-server` | Accepts events over gRPC, publishes to Kafka | `50051` |
-| `grpc-client` | Test client that sends a sample event | — |
-| `consumer-audit` | Logs each event with timestamp | — |
-| `consumer-analytics` | Deduplicates events, exposes Prometheus metrics | `2113` |
-| `consumer-dlq` | Dead-letter queue consumer | WIP |
-| Kafka | KRaft-mode broker | `9092` |
-| Prometheus | Scrapes analytics metrics every 5s | `9090` |
+| `grpc_server` | Accepts events over gRPC, publishes to Kafka | `50051` |
+| `grpc_client` | Test client that sends a sample event | — |
+| `consumer_audit` | Logs each event with timestamp | — |
+| `consumer_projection` | Deduplicates events, persists to Postgres, exposes Prometheus metrics | `2113` |
+| `consumer_dlq` | Reads from `dead-letter` topic and logs failed events | — |
+| Kafka | KRaft-mode broker (internal `9092`, host `29092`) | `9092` / `29092` |
+| Postgres | Event store | `5432` |
+| Prometheus | Scrapes projection metrics every 5s | `9090` |
 
 ## Getting Started
 
-**Prerequisites:** Go, Docker
+**Prerequisites:** Docker
 
 ```bash
-# Start Kafka + Prometheus
-docker compose up -d
+# Start everything
+docker compose up -d --build
+```
 
-# Generate protobuf (requires protoc + plugins)
-make gen
+To send a test event from the host:
 
-# Start the gRPC server
-go run cmd/grpc_server/main.go
-
-# In another terminal, run the audit consumer
-go run cmd/consumer_audit/main.go
-
-# In another terminal, run the analytics consumer
-go run cmd/consumer_analytics/main.go
-
-# Send a test event
+```bash
 go run cmd/grpc_client/main.go
 ```
 
+## Event Flow
+
+1. `grpc_client` sends an event to `grpc_server` via gRPC
+2. `grpc_server` publishes it to the `user-events` Kafka topic
+3. `consumer_audit` logs it
+4. `consumer_projection` deduplicates, inserts into Postgres, and increments the Prometheus counter
+5. If all 3 insert attempts fail, the event is published to the `dead-letter` topic
+6. `consumer_dlq` reads and logs dead-letter events
+
 ## Metrics
 
-The analytics consumer exposes a Prometheus counter at `http://localhost:2113/metrics`:
+`consumer_projection` exposes a Prometheus counter at `http://localhost:2113/metrics`:
 
 | Metric | Description |
 |---|---|
-| `mink_events_processed_total` | Total number of unique events processed |
+| `mink_events_processed_total` | Total unique events successfully persisted |
 
-Prometheus scrapes this endpoint and is accessible at `http://localhost:9090`.
+Prometheus is accessible at `http://localhost:9090`.
+
+## Database
+
+Postgres runs at `localhost:5432`. Credentials: user `mink`, password `mink`, database `mink`.
+
+The `consumer_projection` service auto-creates the `events` table on startup:
+
+```sql
+CREATE TABLE IF NOT EXISTS events (
+    id        VARCHAR(20) PRIMARY KEY,
+    type      VARCHAR(255) NOT NULL,
+    payload   TEXT NOT NULL,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
 
 ## Proto
 
