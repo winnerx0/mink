@@ -13,7 +13,7 @@ import (
 func main() {
 
 	r := kafka.NewReader(kafka.ReaderConfig{
-		Brokers: []string{"localhost:9092"},
+		Brokers: []string{"kafka:9092"},
 		Topic:         "user-events",
 		GroupID:       "audit",
 		QueueCapacity: 50,

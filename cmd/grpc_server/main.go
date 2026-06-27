@@ -51,7 +51,7 @@ func (s *server) SendEvent(ctx context.Context, request *proto.SendEventRequest)
 
 func main() {
 
-	listener, err := net.Listen("tcp", "localhost:50051")
+	listener, err := net.Listen("tcp", "0.0.0.0:50051")
 
 	if err != nil {
 		log.Fatal("[gRPC-server] failed to listen", err)
@@ -61,7 +61,7 @@ func main() {
 
 	writer := &kafka.Writer{
 		Topic:    "user-events",
-		Addr:     kafka.TCP("localhost:9092"),
+		Addr:     kafka.TCP("kafka:9092"),
 		Balancer: &kafka.RoundRobin{},
 	}
 
